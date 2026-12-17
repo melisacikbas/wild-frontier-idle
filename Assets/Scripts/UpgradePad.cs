@@ -16,7 +16,8 @@ public class UpgradePad : MonoBehaviour
         HunterCamp,
         CookingStation,
         HuntingAreaExpansion,
-        HunterCarryUpgrade
+        HunterCarryUpgrade,
+        SecondHunter
     }
 
     [SerializeField] private PlayerStacker playerStacker;
@@ -30,6 +31,7 @@ public class UpgradePad : MonoBehaviour
     [SerializeField, Min(0)] private int salePriceIncrease = 5;
     [SerializeField] private DeliveryZone deliveryZone;
     [SerializeField] private GameObject targetToUnlock;
+    [SerializeField] private string progressSaveId;
     [SerializeField] private UpgradePad nextPad;
     [SerializeField] private TextMesh requirementText;
     [SerializeField] private UnityEvent onUpgradeActivated;
@@ -43,21 +45,30 @@ public class UpgradePad : MonoBehaviour
     [SerializeField, Min(0.1f)] private float ringRadius = 0.82f;
     [SerializeField, Min(8)] private int ringSegments = 48;
     [SerializeField, Min(0.01f)] private float completionEffectDuration = 0.28f;
+    [SerializeField] private Color lockedRingColor = new Color(0.16f, 0.22f, 0.25f, 0.9f);
+    [SerializeField] private Color readyRingColor = new Color(0.32f, 1f, 0.36f, 1f);
+    [SerializeField, Min(0.1f)] private float readyPulseSpeed = 3.2f;
 
     private int remainingCurrency;
     private int paymentItemCount;
     private int completedPurchases;
+    private float nextPaymentAttemptTime;
     private LineRenderer progressRing;
+    private LineRenderer outlineRing;
     private bool isActivated;
     private bool isProcessingPayment;
+    private bool isPurchaseComplete;
     private bool ownsRequirementText;
     private Material ringMaterial;
     private Renderer[] padRenderers;
     private Collider[] padColliders;
     private HuntingArea huntingArea;
-    private HelperHunterAI helperHunter;
+    private HunterMeatStorage hunterMeatStorage;
+    private float hunterStorageCapacityMultiplier = 2f;
+    private HelperHunterAI[] helperHunters = new HelperHunterAI[0];
     private float huntingAreaExpansionMultiplier = 1.5f;
     private int additionalTargetCount = 2;
+    private float targetRespawnIntervalMultiplier = 0.6f;
     private int hunterCarryCapacityIncrease = 2;
 
     private void Awake()
@@ -124,7 +135,7 @@ public class UpgradePad : MonoBehaviour
         {
             MaterialPropertyBlock properties = new MaterialPropertyBlock();
             padRenderer.GetPropertyBlock(properties);
-            Color padColor = new Color(0.25f, 0.72f, 1f);
+            Color padColor = lockedRingColor;
             properties.SetColor("_BaseColor", padColor);
             properties.SetColor("_Color", padColor);
             padRenderer.SetPropertyBlock(properties);
@@ -132,6 +143,30 @@ public class UpgradePad : MonoBehaviour
 
         remainingCurrency = requiredCurrency;
         RefreshRequirementText();
+    }
+
+    private void OnEnable()
+    {
+        if (gameManager == null)
+        {
+            gameManager = FindAnyObjectByType<GameManager>();
+        }
+
+        if (gameManager != null)
+        {
+            gameManager.StatsChanged -= HandleStatsChanged;
+            gameManager.StatsChanged += HandleStatsChanged;
+        }
+
+        UpdateAffordabilityVisual();
+    }
+
+    private void OnDisable()
+    {
+        if (gameManager != null)
+        {
+            gameManager.StatsChanged -= HandleStatsChanged;
+        }
     }
 
     private void LateUpdate()
@@ -150,7 +185,9 @@ public class UpgradePad : MonoBehaviour
 
     private void Update()
     {
-        if (isProcessingPayment || playerStacker == null || gameManager == null || !IsPlayerInRange())
+        UpdateAffordabilityVisual();
+        if (isPurchaseComplete || isProcessingPayment || playerStacker == null || gameManager == null
+            || Time.time < nextPaymentAttemptTime || !IsPlayerInRange())
         {
             return;
         }
@@ -169,8 +206,22 @@ public class UpgradePad : MonoBehaviour
                 ActivateUpgrade();
                 yield return StartCoroutine(PlayCompletionEffect());
                 completedPurchases++;
+                if (!string.IsNullOrWhiteSpace(progressSaveId))
+                {
+                    if (repeatable)
+                    {
+                        GameProgressSave.SaveUpgradeLevel(progressSaveId, completedPurchases);
+                    }
+                    else
+                    {
+                        GameProgressSave.SaveUpgradeLevel(progressSaveId, 1);
+                        GameProgressSave.SetUnlocked(progressSaveId);
+                    }
+                }
+
                 if (maximumPurchaseCount > 0 && completedPurchases >= maximumPurchaseCount)
                 {
+                    isPurchaseComplete = true;
                     SetPadVisible(false);
                     gameObject.SetActive(false);
                     yield break;
@@ -214,29 +265,55 @@ public class UpgradePad : MonoBehaviour
             }
 
             int amountToSpend = Mathf.Min(item.CurrencyValue, remainingCurrency);
-            if (!gameManager.TrySpendCurrency(amountToSpend))
+            if (gameManager.Currency < amountToSpend)
             {
-                playerStacker.ReturnToStack(item);
+                if (!playerStacker.ReturnToStack(item))
+                {
+                    Debug.LogError("Currency could not be returned after a balance mismatch.", item);
+                }
+
+                nextPaymentAttemptTime = Time.time + 0.25f;
                 break;
             }
 
-            remainingCurrency -= amountToSpend;
             int change = item.CurrencyValue - amountToSpend;
+            if (change == 0
+                && !item.DeliverTo(transform, GetPaymentPosition(paymentItemCount), parabolicTransfer))
+            {
+                Debug.LogWarning("Currency bundle could not be transferred to the upgrade pad.", item);
+                if (!playerStacker.ReturnToStack(item))
+                {
+                    Debug.LogError("Currency could not be returned after a failed transfer.", item);
+                }
+
+                break;
+            }
+
+            if (!gameManager.TrySpendCurrency(amountToSpend))
+            {
+                if (!playerStacker.ReturnToStack(item))
+                {
+                    Debug.LogError("Currency could not be returned after a failed payment.", item);
+                }
+
+                nextPaymentAttemptTime = Time.time + 0.25f;
+                break;
+            }
+
+            FeedbackEvents.ReportUpgradePaid(transform, amountToSpend);
+            remainingCurrency -= amountToSpend;
             if (change > 0)
             {
                 item.SetCurrencyValue(change);
-                playerStacker.ReturnToStack(item);
-            }
-            else if (item.DeliverTo(transform, GetPaymentPosition(paymentItemCount), parabolicTransfer))
-            {
-                paymentItemCount = (paymentItemCount + 1) % 8;
-                Destroy(item.gameObject, parabolicTransfer.FlightDuration + 0.02f);
+                if (!playerStacker.ReturnToStack(item))
+                {
+                    Debug.LogError("Currency change could not be returned to the player stack.", item);
+                }
             }
             else
             {
-                Debug.LogWarning("Currency bundle could not be transferred to the upgrade pad.", item);
-                playerStacker.ReturnToStack(item);
-                break;
+                paymentItemCount = (paymentItemCount + 1) % 8;
+                Destroy(item.gameObject, parabolicTransfer.FlightDuration + 0.02f);
             }
 
             RefreshRequirementText();
@@ -297,28 +374,54 @@ public class UpgradePad : MonoBehaviour
             }
             else
             {
-                huntingArea.ExpandHuntingArea(huntingAreaExpansionMultiplier, additionalTargetCount);
+                huntingArea.ExpandHuntingArea(
+                    huntingAreaExpansionMultiplier,
+                    additionalTargetCount,
+                    targetRespawnIntervalMultiplier);
             }
         }
         else if (upgradeKind == UpgradeKind.HunterCarryUpgrade)
         {
-            if (helperHunter == null)
+            if (helperHunters == null || helperHunters.Length == 0)
             {
                 Debug.LogError("Hunter carry upgrade requires a HelperHunterAI.", this);
             }
             else
             {
-                helperHunter.IncreaseCarryCapacity(hunterCarryCapacityIncrease);
+                foreach (HelperHunterAI hunter in helperHunters)
+                {
+                    if (hunter != null)
+                    {
+                        hunter.IncreaseCarryCapacity(hunterCarryCapacityIncrease);
+                    }
+                }
+            }
+        }
+        else if (upgradeKind == UpgradeKind.SecondHunter)
+        {
+            if (hunterMeatStorage == null)
+            {
+                Debug.LogError("Second hunter unlock requires the hunter meat storage.", this);
+            }
+            else
+            {
+                hunterMeatStorage.MultiplyCapacity(hunterStorageCapacityMultiplier);
             }
         }
 
         if (targetToUnlock != null)
         {
             targetToUnlock.SetActive(true);
+            FeedbackEvents.ReportZoneUnlocked(targetToUnlock.transform);
+        }
+        else if (upgradeKind == UpgradeKind.HuntingAreaExpansion && huntingArea != null)
+        {
+            FeedbackEvents.ReportZoneUnlocked(huntingArea.transform, false);
         }
         else if (upgradeKind != UpgradeKind.StackCapacity
                  && upgradeKind != UpgradeKind.StallUpgrade
                  && upgradeKind != UpgradeKind.CashierStation
+                 && upgradeKind != UpgradeKind.SecondHunter
                  && upgradeKind != UpgradeKind.HuntingAreaExpansion
                  && upgradeKind != UpgradeKind.HunterCarryUpgrade)
         {
@@ -342,7 +445,8 @@ public class UpgradePad : MonoBehaviour
         float playerInteractionRadius,
         int purchaseLimit,
         DeliveryZone delivery,
-        GameObject unlockTarget)
+        GameObject unlockTarget,
+        string saveId)
     {
         upgradeKind = kind;
         displayName = title;
@@ -356,24 +460,67 @@ public class UpgradePad : MonoBehaviour
         paymentInterval = Mathf.Max(0f, paymentRate);
         interactionRadius = Mathf.Max(0.1f, playerInteractionRadius);
         maximumPurchaseCount = Mathf.Max(0, purchaseLimit);
-        completedPurchases = 0;
         deliveryZone = delivery;
         targetToUnlock = unlockTarget;
+        progressSaveId = saveId;
+        RefreshRequirementText();
+    }
+
+    public void RestoreSavedProgress()
+    {
+        if (string.IsNullOrWhiteSpace(progressSaveId))
+        {
+            return;
+        }
+
+        if (repeatable)
+        {
+            completedPurchases = GameProgressSave.LoadUpgradeLevel(progressSaveId);
+            requiredCurrency += costIncreasePerLevel * completedPurchases;
+            remainingCurrency = requiredCurrency;
+            for (int i = 0; i < completedPurchases; i++)
+            {
+                ActivateUpgrade();
+            }
+
+            if (maximumPurchaseCount > 0 && completedPurchases >= maximumPurchaseCount)
+            {
+                isPurchaseComplete = true;
+                SetPadVisible(false);
+            }
+            else
+            {
+                isActivated = false;
+            }
+        }
+        else if (GameProgressSave.IsUnlocked(progressSaveId))
+        {
+            ActivateUpgrade();
+        }
+
         RefreshRequirementText();
     }
 
     public void ConfigureProgressionTargets(
         HuntingArea area,
-        HelperHunterAI hunter,
+        HelperHunterAI[] hunters,
         float expansionMultiplier,
         int addedTargets,
-        int carryCapacityIncrease)
+        int carryCapacityIncrease,
+        float respawnIntervalMultiplier)
     {
         huntingArea = area;
-        helperHunter = hunter;
+        helperHunters = hunters ?? new HelperHunterAI[0];
         huntingAreaExpansionMultiplier = Mathf.Max(1f, expansionMultiplier);
         additionalTargetCount = Mathf.Max(0, addedTargets);
         hunterCarryCapacityIncrease = Mathf.Max(1, carryCapacityIncrease);
+        targetRespawnIntervalMultiplier = Mathf.Clamp(respawnIntervalMultiplier, 0.1f, 1f);
+    }
+
+    public void ConfigureSecondHunterStorage(HunterMeatStorage storage, float capacityMultiplier)
+    {
+        hunterMeatStorage = storage;
+        hunterStorageCapacityMultiplier = Mathf.Max(1f, capacityMultiplier);
     }
 
     public void SetNextPad(UpgradePad pad)
@@ -414,7 +561,8 @@ public class UpgradePad : MonoBehaviour
 
         ringMaterial = new Material(ringShader);
         LineRenderer outline = ringObject.AddComponent<LineRenderer>();
-        ConfigureRing(outline, new Color(0.16f, 0.22f, 0.25f, 0.9f), ringSegments + 1);
+        outlineRing = outline;
+        ConfigureRing(outline, lockedRingColor, ringSegments + 1);
         for (int i = 0; i <= ringSegments; i++)
         {
             float angle = i * Mathf.PI * 2f / ringSegments;
@@ -426,6 +574,42 @@ public class UpgradePad : MonoBehaviour
         progressRing = progressObject.AddComponent<LineRenderer>();
         ConfigureRing(progressRing, new Color(1f, 0.78f, 0.2f, 1f), ringSegments + 1);
         UpdateProgressRing(0f);
+    }
+
+    private void UpdateAffordabilityVisual()
+    {
+        if (outlineRing == null)
+        {
+            return;
+        }
+
+        bool canAfford = gameManager != null && gameManager.Currency >= remainingCurrency;
+        float pulse = canAfford
+            ? 0.5f + 0.5f * Mathf.Sin(Time.time * readyPulseSpeed)
+            : 0f;
+        Color ringColor = canAfford ? readyRingColor : lockedRingColor;
+        outlineRing.startColor = ringColor;
+        outlineRing.endColor = ringColor;
+        outlineRing.startWidth = 0.05f + pulse * 0.025f;
+        outlineRing.endWidth = outlineRing.startWidth;
+
+        Renderer padRenderer = GetComponent<Renderer>();
+        if (padRenderer != null)
+        {
+            Color padColor = canAfford
+                ? Color.Lerp(lockedRingColor, readyRingColor, 0.55f + pulse * 0.35f)
+                : new Color(0.25f, 0.72f, 1f);
+            MaterialPropertyBlock properties = new MaterialPropertyBlock();
+            padRenderer.GetPropertyBlock(properties);
+            properties.SetColor("_BaseColor", padColor);
+            properties.SetColor("_Color", padColor);
+            padRenderer.SetPropertyBlock(properties);
+        }
+    }
+
+    private void HandleStatsChanged(int totalCollected, int currency)
+    {
+        UpdateAffordabilityVisual();
     }
 
     private void ConfigureRing(LineRenderer line, Color color, int positionCount)

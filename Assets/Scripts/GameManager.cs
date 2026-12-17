@@ -1,9 +1,13 @@
 using System;
 using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.SceneManagement;
 
 public class GameManager : MonoBehaviour
 {
     [SerializeField, Min(0)] private int startingCurrency;
+    [SerializeField] private bool resetSavedProgressOnStart;
+    [SerializeField] private Key resetProgressKey = Key.F10;
 
     public event Action<int, int> StatsChanged;
 
@@ -13,7 +17,24 @@ public class GameManager : MonoBehaviour
 
     private void Awake()
     {
-        Currency = startingCurrency;
+        if (resetSavedProgressOnStart)
+        {
+            GameProgressSave.ResetAll();
+        }
+
+        Currency = GameProgressSave.LoadCurrency(startingCurrency);
+    }
+
+    private void Update()
+    {
+        if (resetProgressKey == Key.None || Keyboard.current == null
+            || !Keyboard.current[resetProgressKey].wasPressedThisFrame)
+        {
+            return;
+        }
+
+        GameProgressSave.ResetAll();
+        SceneManager.LoadScene(SceneManager.GetActiveScene().buildIndex);
     }
 
     public void RegisterCollectedItem()
@@ -22,16 +43,22 @@ public class GameManager : MonoBehaviour
         NotifyStatsChanged();
     }
 
-    public void RegisterDeliveredItem(int reward)
+    public void RegisterDeliveredItem()
     {
-        if (reward < 0)
+        TotalDelivered++;
+        NotifyStatsChanged();
+    }
+
+    public void RegisterCollectedCurrency(int amount)
+    {
+        if (amount <= 0)
         {
-            Debug.LogError("Delivery reward cannot be negative.", this);
+            Debug.LogError("Collected currency must be greater than zero.", this);
             return;
         }
 
-        TotalDelivered++;
-        Currency += reward;
+        Currency += amount;
+        GameProgressSave.SaveCurrency(Currency);
         NotifyStatsChanged();
     }
 
@@ -49,6 +76,7 @@ public class GameManager : MonoBehaviour
         }
 
         Currency -= amount;
+        GameProgressSave.SaveCurrency(Currency);
         NotifyStatsChanged();
         return true;
     }

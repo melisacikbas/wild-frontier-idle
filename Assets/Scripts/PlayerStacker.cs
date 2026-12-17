@@ -10,15 +10,17 @@ public class PlayerStacker : MonoBehaviour
     [SerializeField, Min(1)] private int maxCapacity = 25;
     [SerializeField, Min(0)] private int capacityBonusPerUpgrade = 5;
     [SerializeField, Min(0.01f)] private float stackSpacing = 0.28f;
-    [SerializeField, Min(0.1f)] private float currencyPickupRadius = 1.5f;
-    [SerializeField, Min(0.01f)] private float currencyPickupScanInterval = 0.08f;
+    [SerializeField, Min(0.1f)] private float meatPickupRadius = 2.1f;
+    [SerializeField, Min(0.1f)] private float currencyPickupRadius = 2.1f;
+    [SerializeField, Min(0.01f)] private float currencyPickupScanInterval = 0.05f;
     [SerializeField] private GameManager gameManager;
 
     private readonly List<StackableItem> meatItems = new List<StackableItem>();
     private readonly List<StackableItem> currencyItems = new List<StackableItem>();
-    private readonly List<StackableItem> currencyCandidates = new List<StackableItem>();
+    private readonly List<StackableItem> pickupCandidates = new List<StackableItem>();
     private int capacityBonus;
     private float nextCurrencyPickupScan;
+    private bool wasAtCapacity;
 
     public int Capacity => maxCapacity + capacityBonus;
     public int StackedItemCount => meatItems.Count + currencyItems.Count;
@@ -48,6 +50,11 @@ public class PlayerStacker : MonoBehaviour
         }
     }
 
+    private void Start()
+    {
+        RestoreSavedCurrencyStack();
+    }
+
     private void OnTriggerEnter(Collider other)
     {
         if (stackPoint == null || !other.CompareTag("Collectible"))
@@ -67,36 +74,50 @@ public class PlayerStacker : MonoBehaviour
     private void Update()
     {
         RepositionAllStacks();
-        if (currencyStackPoint == null || StackedItemCount >= Capacity
-            || Time.time < nextCurrencyPickupScan)
+        bool isAtCapacity = StackedItemCount >= Capacity;
+        if (isAtCapacity != wasAtCapacity)
+        {
+            wasAtCapacity = isAtCapacity;
+            FeedbackEvents.ReportStackCapacityChanged(stackPoint, isAtCapacity);
+        }
+
+        if (isAtCapacity || Time.time < nextCurrencyPickupScan)
         {
             return;
         }
 
         nextCurrencyPickupScan = Time.time + currencyPickupScanInterval;
-        currencyCandidates.Clear();
+        pickupCandidates.Clear();
 
         StackableItem[] items = FindObjectsByType<StackableItem>();
         Vector3 playerPosition = transform.position;
-        float radiusSquared = currencyPickupRadius * currencyPickupRadius;
         foreach (StackableItem item in items)
         {
-            if (item == null || item.ResourceType != StackableResourceType.Currency
-                || !item.CanBePickedUp || !item.CompareTag("Collectible"))
+            if (item == null || !item.CanBePickedUp || !item.CompareTag("Collectible")
+                || (item.ResourceType != StackableResourceType.Meat
+                    && item.ResourceType != StackableResourceType.Currency))
             {
                 continue;
             }
 
             Vector3 offset = item.transform.position - playerPosition;
             offset.y = 0f;
-            if (offset.sqrMagnitude <= radiusSquared)
+            float pickupRadius = item.ResourceType == StackableResourceType.Meat
+                ? meatPickupRadius
+                : currencyPickupRadius;
+            if (offset.sqrMagnitude <= pickupRadius * pickupRadius)
             {
-                currencyCandidates.Add(item);
+                pickupCandidates.Add(item);
             }
         }
 
-        currencyCandidates.Sort(CompareHeightDescending);
-        foreach (StackableItem item in currencyCandidates)
+        pickupCandidates.Sort((first, second) =>
+        {
+            float firstDistance = (first.transform.position - playerPosition).sqrMagnitude;
+            float secondDistance = (second.transform.position - playerPosition).sqrMagnitude;
+            return firstDistance.CompareTo(secondDistance);
+        });
+        foreach (StackableItem item in pickupCandidates)
         {
             if (StackedItemCount >= Capacity)
             {
@@ -125,11 +146,10 @@ public class PlayerStacker : MonoBehaviour
 
         stack.Add(item);
         gameManager?.RegisterCollectedItem();
-    }
-
-    private static int CompareHeightDescending(StackableItem first, StackableItem second)
-    {
-        return second.transform.position.y.CompareTo(first.transform.position.y);
+        if (item.ResourceType == StackableResourceType.Currency)
+        {
+            gameManager?.RegisterCollectedCurrency(item.CurrencyValue);
+        }
     }
 
     public bool TryTakeNextItem(out StackableItem item)
@@ -168,11 +188,11 @@ public class PlayerStacker : MonoBehaviour
         return TryTakeTop(meatItems, stackPoint, out item);
     }
 
-    public void ReturnToStack(StackableItem item)
+    public bool ReturnToStack(StackableItem item)
     {
         if (item == null)
         {
-            return;
+            return false;
         }
 
         RepositionAllStacks();
@@ -180,11 +200,16 @@ public class PlayerStacker : MonoBehaviour
         Transform target = GetStackPoint(item.ResourceType);
         if (stack == null || target == null || StackedItemCount >= Capacity || stack.Contains(item))
         {
-            return;
+            return false;
         }
 
-        item.ReturnToStack(target, GetStackPosition(stack.Count), parabolicTransfer);
+        if (!item.ReturnToStack(target, GetStackPosition(stack.Count), parabolicTransfer))
+        {
+            return false;
+        }
+
         stack.Add(item);
+        return true;
     }
 
     public void IncreaseCapacity(int amount = -1)
@@ -208,7 +233,14 @@ public class PlayerStacker : MonoBehaviour
         }
 
         int topIndex = stack.Count - 1;
-        item = stack[topIndex];
+        StackableItem topItem = stack[topIndex];
+        if (topItem == null || !topItem.IsSettled)
+        {
+            item = null;
+            return false;
+        }
+
+        item = topItem;
         stack.RemoveAt(topIndex);
         RepositionStack(stack, target);
         return true;
@@ -282,6 +314,45 @@ public class PlayerStacker : MonoBehaviour
             Vector3 currencyPosition = stackPoint.localPosition + Vector3.right * columnOffset;
             currencyStackPoint = FindOrCreateStackPoint("CurrencyStackPoint", currencyPosition);
         }
+    }
+
+    private void RestoreSavedCurrencyStack()
+    {
+        if (gameManager == null || gameManager.Currency <= 0)
+        {
+            return;
+        }
+
+        ResourceSpawner spawner = FindAnyObjectByType<ResourceSpawner>();
+        GameObject currencyPrefab = spawner != null ? spawner.ResourcePrefab : null;
+        if (currencyPrefab == null)
+        {
+            Debug.LogError(
+                "PlayerStacker cannot restore saved currency because no ResourceSpawner currency prefab is available.",
+                this);
+            return;
+        }
+
+        GameObject currencyObject = Instantiate(currencyPrefab, transform.position, transform.rotation);
+        currencyObject.name = "RestoredCurrencyBundle";
+        currencyObject.tag = "Collectible";
+        StackableItem currencyItem = currencyObject.GetComponent<StackableItem>();
+        if (currencyItem == null)
+        {
+            Debug.LogError("The currency prefab must contain a StackableItem component.", currencyObject);
+            Destroy(currencyObject);
+            return;
+        }
+
+        currencyItem.SetResourceType(StackableResourceType.Currency, gameManager.Currency);
+        if (!currencyItem.CollectTo(currencyStackPoint, GetStackPosition(0), parabolicTransfer, false))
+        {
+            Debug.LogError("PlayerStacker could not restore the saved currency bundle to the player stack.", currencyItem);
+            Destroy(currencyObject);
+            return;
+        }
+
+        currencyItems.Add(currencyItem);
     }
 
     private Transform FindOrCreateStackPoint(string pointName, Vector3 localPosition)

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 
 public class CampUnlockSequence : MonoBehaviour
@@ -7,6 +8,7 @@ public class CampUnlockSequence : MonoBehaviour
     private class UnlockStep
     {
         public string displayName;
+        public string saveId;
         public UpgradePad.UpgradeKind upgradeKind;
         [Min(0)] public int requiredCurrency;
         public Vector3 padPosition;
@@ -14,7 +16,8 @@ public class CampUnlockSequence : MonoBehaviour
         [Min(0)] public int counterCapacityIncrease;
         [Min(0)] public int salePriceIncrease;
         [Min(1f)] public float areaExpansionMultiplier = 1.5f;
-        [Min(0)] public int additionalAnimalCount = 2;
+        [Min(0)] public int additionalAnimalCount = 4;
+        [Min(0.1f)] public float targetRespawnIntervalMultiplier = 0.6f;
         [Min(1)] public int hunterCarryCapacityIncrease = 2;
     }
 
@@ -23,9 +26,10 @@ public class CampUnlockSequence : MonoBehaviour
         new UnlockStep
         {
             displayName = "TEZGAH YÜKSELTMESİ",
+            saveId = "stall-upgrade",
             upgradeKind = UpgradePad.UpgradeKind.StallUpgrade,
             requiredCurrency = 100,
-            padPosition = new Vector3(3f, 0.08f, 16f),
+            padPosition = new Vector3(2.5f, 0.08f, 14.5f),
             featurePosition = new Vector3(0f, 0f, 0f),
             counterCapacityIncrease = 8,
             salePriceIncrease = 5
@@ -33,82 +37,102 @@ public class CampUnlockSequence : MonoBehaviour
         new UnlockStep
         {
             displayName = "KASİYER İSTASYONU",
+            saveId = "cashier-station",
             upgradeKind = UpgradePad.UpgradeKind.CashierStation,
             requiredCurrency = 200,
-            padPosition = new Vector3(6.5f, 0.08f, 16f),
+            padPosition = new Vector3(4.5f, 0.08f, 14.5f),
             featurePosition = new Vector3(-0.09f, 0f, 13.4f)
         },
         new UnlockStep
         {
             displayName = "AVCI KAMPI",
+            saveId = "hunter-camp",
             upgradeKind = UpgradePad.UpgradeKind.HunterCamp,
             requiredCurrency = 350,
-            padPosition = new Vector3(6.5f, 0.08f, 19.5f),
+            padPosition = new Vector3(6.5f, 0.08f, 14.5f),
             featurePosition = new Vector3(2.8f, 0f, 3.3f)
         },
         new UnlockStep
         {
+            displayName = "İKİNCİ YARDIMCI AVCI",
+            saveId = "second-hunter",
+            upgradeKind = UpgradePad.UpgradeKind.SecondHunter,
+            requiredCurrency = 450,
+            padPosition = new Vector3(8.5f, 0.08f, 14.5f),
+            featurePosition = new Vector3(3.9f, 0f, 3.3f)
+        },
+        new UnlockStep
+        {
             displayName = "AVLANMA ALANI GENİŞLETME",
+            saveId = "hunting-area-expansion",
             upgradeKind = UpgradePad.UpgradeKind.HuntingAreaExpansion,
             requiredCurrency = 500,
-            padPosition = new Vector3(9.5f, 0.08f, 16f),
+            padPosition = new Vector3(2.5f, 0.08f, 19f),
             featurePosition = new Vector3(-0.09f, 0f, 3.3f),
             areaExpansionMultiplier = 1.5f,
-            additionalAnimalCount = 2
+            additionalAnimalCount = 4,
+            targetRespawnIntervalMultiplier = 0.6f
         },
         new UnlockStep
         {
             displayName = "YARDIMCI AVCI GELİŞTİRMESİ",
+            saveId = "hunter-carry-upgrade",
             upgradeKind = UpgradePad.UpgradeKind.HunterCarryUpgrade,
             requiredCurrency = 650,
-            padPosition = new Vector3(9.5f, 0.08f, 19.5f),
+            padPosition = new Vector3(6.8f, 0.08f, 17f),
             featurePosition = new Vector3(2.8f, 0f, 3.3f),
             hunterCarryCapacityIncrease = 2
         },
         new UnlockStep
         {
             displayName = "PİŞİRME İSTASYONU",
+            saveId = "cooking-station",
             upgradeKind = UpgradePad.UpgradeKind.CookingStation,
             requiredCurrency = 800,
-            padPosition = new Vector3(3f, 0.08f, 19.5f),
+            padPosition = new Vector3(3f, 0.08f, 17f),
             featurePosition = new Vector3(5f, 0f, 17.3f)
         }
     };
 
     [Header("Sırt Kapasitesi")]
-    [SerializeField, Min(0)] private int capacityUpgradeCost = 100;
+    [SerializeField, Min(0)] private int capacityUpgradeCost = 50;
     [SerializeField, Min(1)] private int capacityIncrease = 5;
     [SerializeField, Min(0)] private int capacityCostIncreasePerLevel = 50;
     [SerializeField, Min(1)] private int capacityUpgradeMaximumPurchases = 2;
 
     [Header("Ödeme ve Görünüm")]
     [SerializeField, Min(0.1f)] private float interactionRadius = 1.5f;
-    [SerializeField, Min(0f)] private float paymentInterval = 0.035f;
+    [SerializeField, Min(0f)] private float paymentInterval = 0.02f;
     [SerializeField] private Vector3 padScale = new Vector3(1.35f, 0.12f, 1.35f);
 
     [Header("Yardımcı Avcı")]
-    [SerializeField] private Vector3 hunterGateCollectionPosition = new Vector3(-0.09f, 0f, -1.8f);
+    [SerializeField] private GameObject hunterVisualPrefab;
+    [SerializeField] private GameObject hunterWeaponPrefab;
+    [SerializeField] private Vector3 hunterGateCollectionPosition = new Vector3(-5.2f, 0f, 3.3f);
+    [SerializeField] private Vector3 hunterGateWaypointPosition = new Vector3(-4.1f, 0f, 3.3f);
     [SerializeField, Min(1)] private int hunterGateStorageCapacity = 12;
+    [SerializeField, Min(1f)] private float hunterGateStorageCapacityMultiplier = 2f;
     [SerializeField, Min(1)] private int hunterCarryCapacity = 3;
-    [SerializeField, Min(0.1f)] private float hunterMoveSpeed = 2.2f;
+    [SerializeField, Min(0.1f)] private float hunterMoveSpeed = 2.8f;
     [SerializeField, Min(0.1f)] private float hunterAttackRange = 1.2f;
-    [SerializeField, Min(0.05f)] private float hunterAttackInterval = 0.65f;
+    [SerializeField, Min(0.05f)] private float hunterAttackInterval = 0.4f;
     [SerializeField, Min(1)] private int hunterAttackDamage = 1;
     [SerializeField, Min(0.1f)] private float hunterPickupRange = 0.8f;
     [SerializeField, Min(0.1f)] private float hunterStorageItemSpacing = 0.42f;
 
     [Header("Pişirme ve Pişmiş Et Standı")]
+    [SerializeField] private GameObject cookingTableVisualPrefab;
     [SerializeField] private Vector3 cookedSalesStandPosition = new Vector3(8.5f, 0.05f, 17.3f);
     [SerializeField, Min(1)] private int cookedMeatSalePrice = 30;
     [SerializeField, Min(1)] private int cookedStandCapacity = 12;
     [SerializeField, Min(1)] private int cookedStandQueueLimit = 6;
-    [SerializeField, Min(0.1f)] private float cookedCustomerArrivalInterval = 2.8f;
-    [SerializeField, Min(0.1f)] private float cookedCustomerWalkSpeed = 1.6f;
+    [SerializeField, Min(0.1f)] private float cookedCustomerArrivalInterval = 0.8f;
+    [SerializeField, Min(0.1f)] private float cookedCustomerWalkSpeed = 3.2f;
     [SerializeField, Min(0.1f)] private float cookingDepositRadius = 1.8f;
-    [SerializeField, Min(0.1f)] private float cookingDuration = 5f;
+    [SerializeField, Min(0.1f)] private float cookingDuration = 0.8f;
     [SerializeField, Min(1)] private int maximumRawMeatAtStation = 6;
 
-    private void Awake()
+    private void Start()
     {
         if (!Application.isPlaying)
         {
@@ -144,7 +168,9 @@ public class CampUnlockSequence : MonoBehaviour
             interactionRadius,
             capacityUpgradeMaximumPurchases,
             deliveryZone,
-            null);
+            null,
+            "stack-capacity");
+        capacityPad.RestoreSavedProgress();
 
         if (unlockSteps == null || unlockSteps.Length == 0)
         {
@@ -163,14 +189,32 @@ public class CampUnlockSequence : MonoBehaviour
 
         GameObject padGroup = new GameObject("CampUnlockPads");
         UpgradePad[] pads = new UpgradePad[unlockSteps.Length];
-        HelperHunterAI helperHunter = null;
+        HunterMeatStorage hunterStorage = null;
+        List<HelperHunterAI> helperHunters = new List<HelperHunterAI>();
         for (int i = 0; i < unlockSteps.Length; i++)
         {
             UnlockStep step = unlockSteps[i];
-            GameObject target = CreateFeature(step, huntingArea, playerStacker, transfer);
-            if (step.upgradeKind == UpgradePad.UpgradeKind.HunterCamp && target != null)
+            if (step.upgradeKind == UpgradePad.UpgradeKind.SecondHunter && hunterStorage == null)
             {
-                helperHunter = target.GetComponentInChildren<HelperHunterAI>(true);
+                Debug.LogError(
+                    "The second helper hunter must be configured after the hunter camp so it can share its meat storage.",
+                    this);
+                return;
+            }
+
+            GameObject target = CreateFeature(
+                step,
+                huntingArea,
+                playerStacker,
+                transfer,
+                hunterStorage);
+            if (target != null)
+            {
+                helperHunters.AddRange(target.GetComponentsInChildren<HelperHunterAI>(true));
+                if (step.upgradeKind == UpgradePad.UpgradeKind.HunterCamp)
+                {
+                    hunterStorage = target.GetComponentInChildren<HunterMeatStorage>(true);
+                }
             }
 
             UpgradePad pad = CreatePad(padGroup.transform, step);
@@ -187,18 +231,26 @@ public class CampUnlockSequence : MonoBehaviour
                 interactionRadius,
                 0,
                 deliveryZone,
-                target);
+                target,
+                step.saveId);
+            if (step.upgradeKind == UpgradePad.UpgradeKind.SecondHunter)
+            {
+                pad.ConfigureSecondHunterStorage(hunterStorage, hunterGateStorageCapacityMultiplier);
+            }
+
             if (step.upgradeKind == UpgradePad.UpgradeKind.HuntingAreaExpansion
                 || step.upgradeKind == UpgradePad.UpgradeKind.HunterCarryUpgrade)
             {
                 pad.ConfigureProgressionTargets(
                     huntingArea,
-                    helperHunter,
+                    helperHunters.ToArray(),
                     step.areaExpansionMultiplier,
                     step.additionalAnimalCount,
-                    step.hunterCarryCapacityIncrease);
+                    step.hunterCarryCapacityIncrease,
+                    step.targetRespawnIntervalMultiplier);
             }
 
+            pad.RestoreSavedProgress();
             pads[i] = pad;
 
             if (step.upgradeKind == UpgradePad.UpgradeKind.CashierStation && target != null)
@@ -216,7 +268,14 @@ public class CampUnlockSequence : MonoBehaviour
             pads[i].SetNextPad(pads[i + 1]);
         }
 
-        pads[0].gameObject.SetActive(true);
+        for (int i = 0; i < pads.Length; i++)
+        {
+            if (!GameProgressSave.IsUnlocked(unlockSteps[i].saveId))
+            {
+                pads[i].gameObject.SetActive(true);
+                break;
+            }
+        }
     }
 
     private UpgradePad CreatePad(Transform parent, UnlockStep step)
@@ -242,7 +301,8 @@ public class CampUnlockSequence : MonoBehaviour
         UnlockStep step,
         HuntingArea huntingArea,
         PlayerStacker playerStacker,
-        ParabolicTransfer transfer)
+        ParabolicTransfer transfer,
+        HunterMeatStorage sharedHunterStorage)
     {
         if (step.upgradeKind == UpgradePad.UpgradeKind.StallUpgrade
             || step.upgradeKind == UpgradePad.UpgradeKind.HuntingAreaExpansion
@@ -255,6 +315,8 @@ public class CampUnlockSequence : MonoBehaviour
             ? "CashierStation"
             : step.upgradeKind == UpgradePad.UpgradeKind.HunterCamp
                 ? "HelperHunterCamp"
+                : step.upgradeKind == UpgradePad.UpgradeKind.SecondHunter
+                    ? "SecondHelperHunter"
                 : step.upgradeKind == UpgradePad.UpgradeKind.CookingStation
                     ? "GrillCookingStation"
                     : step.displayName;
@@ -281,41 +343,76 @@ public class CampUnlockSequence : MonoBehaviour
                 new Vector3(0.55f, 0.55f, 0.55f),
                 new Color(0.91f, 0.73f, 0.55f));
         }
-        else if (step.upgradeKind == UpgradePad.UpgradeKind.HunterCamp)
+        else if (step.upgradeKind == UpgradePad.UpgradeKind.HunterCamp
+                 || step.upgradeKind == UpgradePad.UpgradeKind.SecondHunter)
         {
-            GameObject hunter = CreateFeaturePart(
-                feature.transform,
-                "HelperHunter",
-                PrimitiveType.Capsule,
-                new Vector3(0f, 0.8f, 0f),
-                new Vector3(0.55f, 0.8f, 0.55f),
-                new Color(0.78f, 0.48f, 0.25f));
+            bool isSecondHunter = step.upgradeKind == UpgradePad.UpgradeKind.SecondHunter;
+            GameObject hunter = new GameObject(isSecondHunter ? "HelperHunter2" : "HelperHunter");
+            hunter.transform.SetParent(feature.transform, false);
+            hunter.transform.localPosition = new Vector3(isSecondHunter ? 0.9f : 0f, 0f, 0f);
+            if (hunterVisualPrefab != null)
+            {
+                GameObject visual = Instantiate(hunterVisualPrefab, hunter.transform, false);
+                visual.name = "HunterVisual";
+                if (visual.GetComponent<FootstepDust>() == null)
+                {
+                    visual.AddComponent<FootstepDust>();
+                }
+            }
+            else
+            {
+                CreateFeaturePart(
+                    hunter.transform,
+                    "HunterPrototype",
+                    PrimitiveType.Capsule,
+                    Vector3.up * 0.8f,
+                    new Vector3(0.55f, 0.8f, 0.55f),
+                    isSecondHunter ? new Color(0.35f, 0.62f, 0.3f) : new Color(0.78f, 0.48f, 0.25f));
+            }
+
+            HunterWeapon weapon = hunter.AddComponent<HunterWeapon>();
+            weapon.Configure(hunterWeaponPrefab);
+            if (isSecondHunter)
+            {
+                CreateFeaturePart(
+                    hunter.transform,
+                    "HunterAccent",
+                    PrimitiveType.Sphere,
+                    new Vector3(0f, 1.78f, 0f),
+                    Vector3.one * 0.22f,
+                    new Color(0.2f, 0.62f, 0.42f));
+            }
+
             CreateFeaturePart(
                 hunter.transform,
                 "HuntDestination",
                 PrimitiveType.Cylinder,
-                new Vector3(0f, -0.78f, 1.6f),
+                new Vector3(0f, 0.04f, 1.6f),
                 new Vector3(0.35f, 0.025f, 0.35f),
                 new Color(0.95f, 0.78f, 0.2f));
 
-            GameObject storageObject = new GameObject("GateMeatCollectionPoint");
-            storageObject.transform.SetParent(feature.transform, false);
-            storageObject.transform.position = hunterGateCollectionPosition;
-            BoxCollider storageTrigger = storageObject.AddComponent<BoxCollider>();
-            storageTrigger.isTrigger = true;
-            storageTrigger.size = new Vector3(1.8f, 0.8f, 1.4f);
-            storageTrigger.center = Vector3.up * 0.3f;
+            HunterMeatStorage storage = sharedHunterStorage;
+            if (!isSecondHunter)
+            {
+                GameObject storageObject = new GameObject("GateMeatCollectionPoint");
+                storageObject.transform.SetParent(feature.transform, false);
+                storageObject.transform.position = hunterGateCollectionPosition;
+                BoxCollider storageTrigger = storageObject.AddComponent<BoxCollider>();
+                storageTrigger.isTrigger = true;
+                storageTrigger.size = new Vector3(1.8f, 0.8f, 1.4f);
+                storageTrigger.center = Vector3.up * 0.3f;
 
-            CreateFeaturePart(
-                storageObject.transform,
-                "CollectionPointMarker",
-                PrimitiveType.Cylinder,
-                Vector3.up * 0.04f,
-                new Vector3(1.2f, 0.06f, 0.9f),
-                new Color(0.78f, 0.62f, 0.28f));
+                CreateFeaturePart(
+                    storageObject.transform,
+                    "CollectionPointMarker",
+                    PrimitiveType.Cylinder,
+                    Vector3.up * 0.04f,
+                    new Vector3(1.2f, 0.06f, 0.9f),
+                    new Color(0.78f, 0.62f, 0.28f));
 
-            HunterMeatStorage storage = storageObject.AddComponent<HunterMeatStorage>();
-            storage.Configure(hunterGateStorageCapacity, transfer, hunterStorageItemSpacing);
+                storage = storageObject.AddComponent<HunterMeatStorage>();
+                storage.Configure(hunterGateStorageCapacity, transfer, hunterStorageItemSpacing);
+            }
 
             HelperHunterAI hunterAI = hunter.AddComponent<HelperHunterAI>();
             hunterAI.Configure(
@@ -328,7 +425,12 @@ public class CampUnlockSequence : MonoBehaviour
                 hunterAttackInterval,
                 hunterAttackDamage,
                 hunterPickupRange,
-                hunterCarryCapacity);
+                hunterCarryCapacity,
+                hunterGateWaypointPosition);
+            if (hunterVisualPrefab == null)
+            {
+                hunter.AddComponent<FootstepDust>();
+            }
         }
         else if (step.upgradeKind == UpgradePad.UpgradeKind.CookingStation)
         {
@@ -339,6 +441,20 @@ public class CampUnlockSequence : MonoBehaviour
                 new Vector3(0f, 0.42f, 0f),
                 new Vector3(1.5f, 0.16f, 0.9f),
                 new Color(0.43f, 0.27f, 0.17f));
+            if (cookingTableVisualPrefab != null)
+            {
+                GameObject tableVisual = Instantiate(cookingTableVisualPrefab, feature.transform, false);
+                tableVisual.name = "KayKitGrillTable";
+                tableVisual.transform.localPosition = Vector3.zero;
+                tableVisual.transform.localRotation = Quaternion.Euler(0f, 90f, 0f);
+                tableVisual.transform.localScale = Vector3.one * 0.55f;
+                Transform oldTable = feature.transform.Find("GrillTable");
+                if (oldTable != null)
+                {
+                    oldTable.gameObject.SetActive(false);
+                }
+            }
+
             CreateFeaturePart(
                 feature.transform,
                 "GrillSurface",
@@ -369,6 +485,19 @@ public class CampUnlockSequence : MonoBehaviour
                 new Vector3(0f, 0.42f, 0f),
                 new Vector3(2.6f, 0.15f, 1.4f),
                 new Color(0.42f, 0.25f, 0.14f));
+            if (cookingTableVisualPrefab != null)
+            {
+                GameObject tableVisual = Instantiate(cookingTableVisualPrefab, cookedStandObject.transform, false);
+                tableVisual.name = "KayKitSalesTable";
+                tableVisual.transform.localPosition = Vector3.zero;
+                tableVisual.transform.localRotation = Quaternion.Euler(0f, 90f, 0f);
+                tableVisual.transform.localScale = Vector3.one * 0.65f;
+                Transform oldCounter = cookedStandObject.transform.Find("CookedMeatCounter");
+                if (oldCounter != null)
+                {
+                    oldCounter.gameObject.SetActive(false);
+                }
+            }
 
             Transform customerQueue = CreatePoint(
                 cookedStandObject.transform,
@@ -404,6 +533,7 @@ public class CampUnlockSequence : MonoBehaviour
                 cookingDepositRadius,
                 cookingDuration,
                 maximumRawMeatAtStation);
+            feature.AddComponent<WarmthBeacon>();
         }
 
         return feature;

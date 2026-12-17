@@ -1,3 +1,4 @@
+using System.Collections;
 using UnityEngine;
 
 public class HuntTarget : MonoBehaviour
@@ -9,9 +10,12 @@ public class HuntTarget : MonoBehaviour
     [SerializeField, Min(0.1f)] private float wanderChangeInterval = 1.8f;
     [SerializeField, Min(0)] private int meatDropCount = 3;
     [SerializeField, Min(0f)] private float dropScatterRadius = 0.3f;
-
+    [SerializeField, Min(0f)] private float idleSwayAngle = 1.4f;
+    [SerializeField, Min(0.1f)] private float idleSwaySpeed = 1.8f;
+    [SerializeField, Min(0.1f)] private float deathAnimationDuration = 3.2f;
     private PlayerStacker playerStacker;
     private HuntingArea huntingArea;
+    private Animator targetAnimator;
     private Vector3 wanderCenter;
     private Vector2 wanderAreaSize;
     private Vector3 wanderTarget;
@@ -22,12 +26,15 @@ public class HuntTarget : MonoBehaviour
     private bool isDefeated;
     private Transform healthBar;
     private Transform healthFill;
+    private float idleSwayPhase;
 
     public bool IsDefeated => isDefeated;
 
     private void Awake()
     {
         initialScale = transform.localScale;
+        targetAnimator = GetComponentInChildren<Animator>();
+        idleSwayPhase = Random.Range(0f, Mathf.PI * 2f);
         maxHealth = Mathf.Max(1, maxHealth);
         currentHealth = maxHealth;
 
@@ -66,14 +73,17 @@ public class HuntTarget : MonoBehaviour
         offset.y = 0f;
         if (offset.sqrMagnitude <= attackRange * attackRange)
         {
+            SetWalking(false);
             if (offset.sqrMagnitude > 0.001f)
             {
-                transform.rotation = Quaternion.LookRotation(offset);
+                ApplySway(Quaternion.LookRotation(offset));
             }
 
             if (Time.time >= nextAttackTime)
             {
                 nextAttackTime = Time.time + attackInterval;
+                HunterWeapon weapon = playerStacker.GetComponentInChildren<HunterWeapon>();
+                weapon?.Swing();
                 ApplyDamage(1);
             }
 
@@ -89,13 +99,24 @@ public class HuntTarget : MonoBehaviour
         direction.y = 0f;
         if (direction.sqrMagnitude > 0.001f)
         {
-            transform.rotation = Quaternion.LookRotation(direction);
+            SetWalking(true);
+            ApplySway(Quaternion.LookRotation(direction));
+        }
+        else
+        {
+            SetWalking(false);
         }
 
         transform.position = Vector3.MoveTowards(
             transform.position,
             new Vector3(wanderTarget.x, transform.position.y, wanderTarget.z),
             moveSpeed * Time.deltaTime);
+    }
+
+    private void ApplySway(Quaternion facing)
+    {
+        float sway = Mathf.Sin(Time.time * idleSwaySpeed + idleSwayPhase) * idleSwayAngle;
+        transform.rotation = facing * Quaternion.Euler(sway * 0.35f, 0f, sway);
     }
 
     public void Initialize(
@@ -120,8 +141,23 @@ public class HuntTarget : MonoBehaviour
 
         currentHealth = Mathf.Max(0, currentHealth - damage);
         float healthRatio = currentHealth / (float)maxHealth;
-        transform.localScale = initialScale * Mathf.Lerp(0.75f, 1f, healthRatio);
+        Vector3 healthScale = initialScale * Mathf.Lerp(0.75f, 1f, healthRatio);
+        transform.localScale = healthScale;
         UpdateHealthBar(healthRatio);
+        if (targetAnimator != null)
+        {
+            foreach (AnimatorControllerParameter parameter in targetAnimator.parameters)
+            {
+                if (parameter.name == "Get Hit Front"
+                    && parameter.type == AnimatorControllerParameterType.Trigger)
+                {
+                    targetAnimator.SetTrigger(parameter.nameHash);
+                    break;
+                }
+            }
+        }
+
+        FeedbackEvents.ReportTargetHit(transform);
 
         if (currentHealth == 0)
         {
@@ -139,13 +175,51 @@ public class HuntTarget : MonoBehaviour
         }
 
         isDefeated = true;
+        SetWalking(false);
         DropMeat();
         if (huntingArea != null)
         {
             huntingArea.NotifyTargetDefeated(this);
         }
 
+        if (SetBooleanParameter("Death", true))
+        {
+            StartCoroutine(DestroyAfterDeathAnimation());
+        }
+        else
+        {
+            Destroy(gameObject);
+        }
+    }
+
+    private IEnumerator DestroyAfterDeathAnimation()
+    {
+        yield return new WaitForSeconds(deathAnimationDuration);
         Destroy(gameObject);
+    }
+
+    private void SetWalking(bool isWalking)
+    {
+        SetBooleanParameter("WalkForward", isWalking);
+    }
+
+    private bool SetBooleanParameter(string parameterName, bool value)
+    {
+        if (targetAnimator == null)
+        {
+            return false;
+        }
+
+        foreach (AnimatorControllerParameter parameter in targetAnimator.parameters)
+        {
+            if (parameter.name == parameterName && parameter.type == AnimatorControllerParameterType.Bool)
+            {
+                targetAnimator.SetBool(parameter.nameHash, value);
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private void DropMeat()

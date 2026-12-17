@@ -20,11 +20,11 @@ public class DeliveryZone : MonoBehaviour
     [SerializeField, Min(0.01f)] private float deliveryRadius = 1.8f;
     [SerializeField, Min(0f)] private float delayBetweenItems = 0.04f;
     [SerializeField, Min(0.01f)] private float itemSpacing = 0.38f;
-    [SerializeField, Min(0.01f)] private float customerServiceDuration = 1.1f;
+    [SerializeField, Min(0.01f)] private float customerServiceDuration = 0.35f;
     [SerializeField, Min(1)] private int initialCustomerCount = 3;
-    [SerializeField, Min(0.01f)] private float initialCustomerSpacing = 0.45f;
-    [SerializeField, Min(0.1f)] private float customerArrivalInterval = 2.8f;
-    [SerializeField, Min(0.1f)] private float customerWalkSpeed = 1.6f;
+    [SerializeField, Min(0.01f)] private float initialCustomerSpacing = 0.25f;
+    [SerializeField, Min(0.1f)] private float customerArrivalInterval = 0.8f;
+    [SerializeField, Min(0.1f)] private float customerWalkSpeed = 3.2f;
     [SerializeField, Min(1)] private int maximumWaitingCustomers = 6;
     [SerializeField, Min(0.1f)] private float customerQueueSpacing = 0.95f;
     [SerializeField, Min(0f)] private float currencyStackOffset = 1.1f;
@@ -38,7 +38,6 @@ public class DeliveryZone : MonoBehaviour
     private readonly List<Transform> waitingCustomers = new List<Transform>();
     private readonly List<StackableItem> counterSlots = new List<StackableItem>();
     private readonly List<StackableItem> currencyBundles = new List<StackableItem>();
-    private readonly List<Transform> saleFeedbackTexts = new List<Transform>();
     private readonly HashSet<Transform> spawnedCustomers = new HashSet<Transform>();
     private readonly HashSet<Transform> customersAtQueue = new HashSet<Transform>();
     private readonly Dictionary<Transform, Coroutine> customerMovements = new Dictionary<Transform, Coroutine>();
@@ -113,27 +112,6 @@ public class DeliveryZone : MonoBehaviour
         }
 
         StartCoroutine(DeliverStack(item));
-    }
-
-    private void LateUpdate()
-    {
-        Camera mainCamera = Camera.main;
-        if (mainCamera == null)
-        {
-            return;
-        }
-
-        for (int i = saleFeedbackTexts.Count - 1; i >= 0; i--)
-        {
-            Transform feedback = saleFeedbackTexts[i];
-            if (feedback == null)
-            {
-                saleFeedbackTexts.RemoveAt(i);
-                continue;
-            }
-
-            feedback.rotation = mainCamera.transform.rotation;
-        }
     }
 
     private void OnDestroy()
@@ -272,15 +250,13 @@ public class DeliveryZone : MonoBehaviour
                 satisfactionEffect.transform.position = spawnPosition + Vector3.up;
                 satisfactionEffect.Play();
             }
-            else
-            {
-                ShowFallbackFeedback(spawnPosition);
-            }
 
             if (gameManager != null)
             {
-                gameManager.RegisterDeliveredItem(currentSaleReward);
+                gameManager.RegisterDeliveredItem();
             }
+
+            FeedbackEvents.ReportItemSold(spawnPosition, currentSaleReward);
 
             SpawnCurrencyBundle();
             ClearCounterSlot(item);
@@ -474,28 +450,6 @@ public class DeliveryZone : MonoBehaviour
                 customersAtQueue.Add(customer);
             }
         }
-    }
-
-    private void ShowFallbackFeedback(Vector3 position)
-    {
-        GameObject feedback = new GameObject("SaleFeedback");
-        feedback.transform.position = position + Vector3.up * 1.2f;
-
-        Camera mainCamera = Camera.main;
-        if (mainCamera != null)
-        {
-            feedback.transform.rotation = mainCamera.transform.rotation;
-        }
-
-        TextMesh text = feedback.AddComponent<TextMesh>();
-        text.text = "SOLD!";
-        text.anchor = TextAnchor.MiddleCenter;
-        text.alignment = TextAlignment.Center;
-        text.fontSize = 48;
-        text.characterSize = 0.1f;
-        text.color = new Color(0.35f, 1f, 0.55f);
-        saleFeedbackTexts.Add(feedback.transform);
-        Destroy(feedback, 0.45f);
     }
 
     private void SpawnCurrencyBundle()

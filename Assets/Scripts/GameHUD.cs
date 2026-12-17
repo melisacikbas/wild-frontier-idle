@@ -7,12 +7,13 @@ public class GameHUD : MonoBehaviour
 
     private Text collectedText;
     private Text currencyText;
+    private bool hasDisplayedInitialValues;
 
     private void Awake()
     {
         if (gameManager == null)
         {
-            gameManager = FindFirstObjectByType<GameManager>();
+            gameManager = FindAnyObjectByType<GameManager>();
         }
 
         Transform panel = transform.Find("Panel");
@@ -53,12 +54,22 @@ public class GameHUD : MonoBehaviour
     {
         if (collectedText != null)
         {
-            collectedText.text = "TOPLANAN: " + totalCollected;
+            FeedbackEvents.ReportHudCounterChanged(
+                collectedText,
+                totalCollected,
+                "TOPLANAN: ",
+                hasDisplayedInitialValues);
         }
 
         if (currencyText != null)
         {
-            currencyText.text = "PARA: $" + currency;
+            FeedbackEvents.ReportHudCounterChanged(
+                currencyText,
+                currency,
+                "PARA: $",
+                hasDisplayedInitialValues);
         }
+
+        hasDisplayedInitialValues = true;
     }
 }

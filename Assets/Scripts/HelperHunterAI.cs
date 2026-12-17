@@ -19,11 +19,16 @@ public class HelperHunterAI : MonoBehaviour
 
     private readonly List<StackableItem> carriedItems = new List<StackableItem>();
     private HuntTarget currentTarget;
+    private Animator hunterAnimator;
+    private HunterWeapon hunterWeapon;
     private float nextAttackTime;
+    private Vector3 returnGatePosition;
 
     private void Awake()
     {
         EnsureCarryPoint();
+        hunterAnimator = GetComponentInChildren<Animator>(true);
+        hunterWeapon = GetComponentInChildren<HunterWeapon>(true);
         moveSpeed = Mathf.Max(0.1f, moveSpeed);
         attackRange = Mathf.Max(0.1f, attackRange);
         attackInterval = Mathf.Max(0.05f, attackInterval);
@@ -56,6 +61,7 @@ public class HelperHunterAI : MonoBehaviour
 
     private void Update()
     {
+        SetMovementAnimation(false);
         if (huntingArea == null || meatStorage == null || playerStacker == null || parabolicTransfer == null)
         {
             return;
@@ -65,13 +71,14 @@ public class HelperHunterAI : MonoBehaviour
         if (carriedItems.Count > 0
             && (carriedItems.Count >= carryCapacity || meatStorage.FreeCapacity <= carriedItems.Count))
         {
+            ReleaseCurrentTarget();
             ReturnToStorage();
             return;
         }
 
         if (carriedItems.Count == 0 && meatStorage.FreeCapacity == 0)
         {
-            currentTarget = null;
+            ReleaseCurrentTarget();
             MoveTo(meatStorage.transform.position);
             return;
         }
@@ -79,7 +86,7 @@ public class HelperHunterAI : MonoBehaviour
         StackableItem closestDrop = huntingArea.FindClosestMeatDrop(transform.position);
         if (closestDrop != null)
         {
-            currentTarget = null;
+            ReleaseCurrentTarget();
             if (IsWithinPlanarRange(closestDrop.transform.position, pickupRange))
             {
                 CollectDrop(closestDrop);
@@ -94,7 +101,8 @@ public class HelperHunterAI : MonoBehaviour
 
         if (currentTarget == null || currentTarget.IsDefeated)
         {
-            currentTarget = huntingArea.FindClosestTarget(transform.position);
+            ReleaseCurrentTarget();
+            currentTarget = huntingArea.FindTargetForHunter(this);
         }
 
         if (currentTarget == null)
@@ -112,6 +120,7 @@ public class HelperHunterAI : MonoBehaviour
         if (Time.time >= nextAttackTime)
         {
             nextAttackTime = Time.time + attackInterval;
+            hunterWeapon?.Swing();
             currentTarget.ApplyDamage(attackDamage);
         }
     }
@@ -126,7 +135,8 @@ public class HelperHunterAI : MonoBehaviour
         float targetAttackInterval,
         int targetAttackDamage,
         float meatPickupRange,
-        int maxCarryCapacity)
+        int maxCarryCapacity,
+        Vector3 gateWaypoint)
     {
         huntingArea = area;
         meatStorage = storage;
@@ -138,6 +148,7 @@ public class HelperHunterAI : MonoBehaviour
         attackDamage = Mathf.Max(1, targetAttackDamage);
         pickupRange = Mathf.Max(0.1f, meatPickupRange);
         carryCapacity = Mathf.Max(1, maxCarryCapacity);
+        returnGatePosition = gateWaypoint;
     }
 
     public void IncreaseCarryCapacity(int amount)
@@ -149,6 +160,21 @@ public class HelperHunterAI : MonoBehaviour
         }
 
         carryCapacity += amount;
+    }
+
+    private void OnDisable()
+    {
+        ReleaseCurrentTarget();
+    }
+
+    private void ReleaseCurrentTarget()
+    {
+        if (currentTarget != null && huntingArea != null)
+        {
+            huntingArea.ReleaseTarget(currentTarget, this);
+        }
+
+        currentTarget = null;
     }
 
     private void CollectDrop(StackableItem item)
@@ -167,7 +193,15 @@ public class HelperHunterAI : MonoBehaviour
 
     private void ReturnToStorage()
     {
-        if (!IsWithinPlanarRange(meatStorage.transform.position, storageArrivalRange))
+        float arrivalRange = GetStorageArrivalRange();
+        if (returnGatePosition.sqrMagnitude > 0.001f
+            && !IsWithinPlanarRange(returnGatePosition, arrivalRange))
+        {
+            MoveTo(returnGatePosition);
+            return;
+        }
+
+        if (!IsWithinPlanarRange(meatStorage.transform.position, arrivalRange))
         {
             MoveTo(meatStorage.transform.position);
             return;
@@ -191,6 +225,21 @@ public class HelperHunterAI : MonoBehaviour
         }
     }
 
+    private float GetStorageArrivalRange()
+    {
+        if (meatStorage == null || returnGatePosition.sqrMagnitude <= 0.001f)
+        {
+            return storageArrivalRange;
+        }
+
+        Vector3 gatePosition = returnGatePosition;
+        Vector3 storagePosition = meatStorage.transform.position;
+        gatePosition.y = 0f;
+        storagePosition.y = 0f;
+        float gateToStorageDistance = Vector3.Distance(gatePosition, storagePosition);
+        return Mathf.Max(storageArrivalRange, gateToStorageDistance * 0.5f + 0.05f);
+    }
+
     private void RemoveDestroyedCarriedItems()
     {
         carriedItems.RemoveAll(item => item == null);
@@ -200,10 +249,31 @@ public class HelperHunterAI : MonoBehaviour
     {
         Face(destination);
         destination.y = transform.position.y;
+        SetMovementAnimation(Vector3.Distance(transform.position, destination) > 0.05f);
         transform.position = Vector3.MoveTowards(
             transform.position,
             destination,
             moveSpeed * Time.deltaTime);
+    }
+
+    private void SetMovementAnimation(bool moving)
+    {
+        if (hunterAnimator == null)
+        {
+            return;
+        }
+
+        foreach (AnimatorControllerParameter parameter in hunterAnimator.parameters)
+        {
+            if (parameter.name == "Speed" && parameter.type == AnimatorControllerParameterType.Float)
+            {
+                hunterAnimator.SetFloat(parameter.nameHash, moving ? moveSpeed : 0f);
+            }
+            else if (parameter.name == "MotionSpeed" && parameter.type == AnimatorControllerParameterType.Float)
+            {
+                hunterAnimator.SetFloat(parameter.nameHash, moving ? 1f : 0f);
+            }
+        }
     }
 
     private void Face(Vector3 destination)

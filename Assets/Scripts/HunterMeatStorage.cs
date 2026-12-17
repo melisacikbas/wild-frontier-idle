@@ -35,6 +35,17 @@ public class HunterMeatStorage : MonoBehaviour
         itemSpacing = Mathf.Max(0.1f, spacing);
     }
 
+    public void MultiplyCapacity(float multiplier)
+    {
+        if (multiplier < 1f)
+        {
+            Debug.LogError("Hunter meat storage capacity multiplier must be at least one.", this);
+            return;
+        }
+
+        maxCapacity = Mathf.Max(maxCapacity, Mathf.CeilToInt(maxCapacity * multiplier));
+    }
+
     public bool TryStore(StackableItem item)
     {
         if (item == null || item.ResourceType != StackableResourceType.Meat)

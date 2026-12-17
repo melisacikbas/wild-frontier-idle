@@ -9,7 +9,7 @@ public class CookingStation : MonoBehaviour
     [SerializeField] private ParabolicTransfer parabolicTransfer;
     [SerializeField] private Transform inputPoint;
     [SerializeField, Min(0.1f)] private float inputRadius = 1.8f;
-    [SerializeField, Min(0.1f)] private float cookingDuration = 5f;
+    [SerializeField, Min(0.1f)] private float cookingDuration = 0.8f;
     [SerializeField, Min(1)] private int maximumInputItems = 6;
 
     private readonly Queue<StackableItem> rawMeatQueue = new Queue<StackableItem>();
@@ -54,7 +54,11 @@ public class CookingStation : MonoBehaviour
 
         if (!rawMeat.DeliverTo(inputPoint, GetInputPosition(stationItems.Count), parabolicTransfer))
         {
-            playerStacker.ReturnToStack(rawMeat);
+            if (!playerStacker.ReturnToStack(rawMeat))
+            {
+                Debug.LogError("Raw meat could not be returned after the cooking transfer failed.", rawMeat);
+            }
+
             return;
         }
 

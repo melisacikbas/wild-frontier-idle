@@ -11,6 +11,7 @@ public class HuntingArea : MonoBehaviour
     [SerializeField, Min(1)] private int maxActiveTargets = 4;
     [SerializeField, Min(1)] private int maxActiveMeatDrops = 24;
     [SerializeField, Min(0.1f)] private float respawnDelay = 3f;
+    [SerializeField, Min(0.1f)] private float minimumRespawnDelay = 0.5f;
     [SerializeField] private Vector2 areaSize = new Vector2(3.2f, 4f);
     [SerializeField, Min(0.1f)] private float targetHeight = 0.45f;
     [SerializeField, Min(0f)] private float meatDropGroundClearance = 0.02f;
@@ -18,9 +19,13 @@ public class HuntingArea : MonoBehaviour
     [SerializeField] private Color fallbackTargetColor = new Color(0.82f, 0.2f, 0.13f);
 
     private readonly HashSet<HuntTarget> activeTargets = new HashSet<HuntTarget>();
+    private readonly Dictionary<HuntTarget, HelperHunterAI> targetAssignments =
+        new Dictionary<HuntTarget, HelperHunterAI>();
+    private readonly List<HuntTarget> availableTargetCandidates = new List<HuntTarget>();
     private readonly HashSet<StackableItem> activeMeatDrops = new HashSet<StackableItem>();
     private readonly Queue<MeatDropRequest> pendingMeatDrops = new Queue<MeatDropRequest>();
     private Coroutine pendingMeatDropRoutine;
+    private bool hasStarted;
 
     private struct MeatDropRequest
     {
@@ -63,6 +68,7 @@ public class HuntingArea : MonoBehaviour
             return;
         }
 
+        hasStarted = true;
         for (int i = 0; i < maxActiveTargets; i++)
         {
             SpawnTarget();
@@ -95,15 +101,22 @@ public class HuntingArea : MonoBehaviour
         if (target != null)
         {
             activeTargets.Remove(target);
+            targetAssignments.Remove(target);
         }
     }
 
-    public void ExpandHuntingArea(float sizeMultiplier, int additionalTargets)
+    public void ExpandHuntingArea(
+        float sizeMultiplier,
+        int additionalTargets,
+        float respawnIntervalMultiplier)
     {
         sizeMultiplier = Mathf.Max(1f, sizeMultiplier);
         additionalTargets = Mathf.Max(0, additionalTargets);
         areaSize *= sizeMultiplier;
         maxActiveTargets += additionalTargets;
+        respawnDelay = Mathf.Max(
+            minimumRespawnDelay,
+            respawnDelay * Mathf.Clamp(respawnIntervalMultiplier, 0.1f, 1f));
 
         Vector3 expandedScale = transform.localScale;
         expandedScale.x *= sizeMultiplier;
@@ -136,29 +149,57 @@ public class HuntingArea : MonoBehaviour
             }
         }
 
+        if (!hasStarted)
+        {
+            return;
+        }
+
         while (activeTargets.Count < maxActiveTargets)
         {
             SpawnTarget();
         }
     }
 
-    public HuntTarget FindClosestTarget(Vector3 position)
+    public HuntTarget FindTargetForHunter(HelperHunterAI hunter)
     {
-        activeTargets.RemoveWhere(target => target == null || target.IsDefeated);
-        HuntTarget closestTarget = null;
-        float closestDistanceSquared = float.MaxValue;
+        activeTargets.RemoveWhere(target =>
+        {
+            bool isUnavailable = target == null || target.IsDefeated;
+            if (isUnavailable)
+            {
+                targetAssignments.Remove(target);
+            }
+
+            return isUnavailable;
+        });
+        availableTargetCandidates.Clear();
 
         foreach (HuntTarget target in activeTargets)
         {
-            float distanceSquared = GetPlanarDistanceSquared(position, target.transform.position);
-            if (distanceSquared < closestDistanceSquared)
+            if (!targetAssignments.TryGetValue(target, out HelperHunterAI assignedHunter)
+                || assignedHunter == null || assignedHunter == hunter)
             {
-                closestDistanceSquared = distanceSquared;
-                closestTarget = target;
+                availableTargetCandidates.Add(target);
             }
         }
 
-        return closestTarget;
+        if (availableTargetCandidates.Count == 0)
+        {
+            return null;
+        }
+
+        HuntTarget selectedTarget = availableTargetCandidates[Random.Range(0, availableTargetCandidates.Count)];
+        targetAssignments[selectedTarget] = hunter;
+        return selectedTarget;
+    }
+
+    public void ReleaseTarget(HuntTarget target, HelperHunterAI hunter)
+    {
+        if (target != null && targetAssignments.TryGetValue(target, out HelperHunterAI assignedHunter)
+            && assignedHunter == hunter)
+        {
+            targetAssignments.Remove(target);
+        }
     }
 
     public StackableItem FindClosestMeatDrop(Vector3 position)
@@ -337,7 +378,12 @@ public class HuntingArea : MonoBehaviour
         item.SetResourceType(StackableResourceType.Meat);
         item.Collected += HandleMeatCollected;
         activeMeatDrops.Add(item);
-        item.PlaySpawnBounce();
+        Vector3 landingPosition = drop.transform.position;
+        Vector3 startPosition = new Vector3(
+            request.origin.x,
+            Mathf.Max(landingPosition.y + 0.75f, request.origin.y + 0.4f),
+            request.origin.z);
+        item.PlaySpawnArc(startPosition, landingPosition, 0.5f, 0.42f);
     }
 
     private void SnapItemToGround(GameObject item, float groundY)

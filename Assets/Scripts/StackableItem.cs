@@ -19,7 +19,6 @@ public class StackableItem : MonoBehaviour
     [SerializeField, Min(0f)] private float stackLeanDegrees = 7f;
     [SerializeField, Min(0f)] private float spawnBounceHeight = 0.28f;
     [SerializeField, Min(0.01f)] private float spawnBounceDuration = 0.22f;
-
     public event Action<StackableItem> Collected;
 
     public StackableResourceType ResourceType => resourceType;
@@ -116,12 +115,33 @@ public class StackableItem : MonoBehaviour
         }
     }
 
+    public void PlaySpawnArc(Vector3 startPosition, Vector3 landingPosition, float arcHeight, float duration)
+    {
+        if (bounceRoutine != null)
+        {
+            StopCoroutine(bounceRoutine);
+        }
+
+        isCollecting = true;
+        transform.position = startPosition;
+        foreach (Collider itemCollider in itemColliders)
+        {
+            itemCollider.enabled = false;
+        }
+
+        bounceRoutine = StartCoroutine(SpawnArc(startPosition, landingPosition, arcHeight, duration));
+    }
+
     public void SetCurrencyValue(int value)
     {
         currencyValue = Mathf.Max(1, value);
     }
 
-    public bool CollectTo(Transform target, Vector3 localPosition, ParabolicTransfer transfer)
+    public bool CollectTo(
+        Transform target,
+        Vector3 localPosition,
+        ParabolicTransfer transfer,
+        bool playFeedback = true)
     {
         if (isCollecting || target == null)
         {
@@ -156,6 +176,10 @@ public class StackableItem : MonoBehaviour
             itemRigidbody.detectCollisions = false;
         }
 
+        if (playFeedback)
+        {
+            FeedbackEvents.ReportItemCollected(this, target);
+        }
         Collected?.Invoke(this);
         movementRoutine = StartCoroutine(MoveAlongArc(transfer, target, localPosition, true, false));
         return true;
@@ -247,20 +271,25 @@ public class StackableItem : MonoBehaviour
         stackPositionVelocity = Vector3.zero;
     }
 
-    public void ReturnToStack(
+    public bool ReturnToStack(
         Transform target,
         Vector3 localPosition,
         ParabolicTransfer transfer)
     {
         if (target == null)
         {
-            return;
+            return false;
         }
 
         if (transfer == null)
         {
             Debug.LogError("StackableItem cannot return to its stack without a ParabolicTransfer component.", this);
-            return;
+            return false;
+        }
+
+        if (movementRoutine != null)
+        {
+            StopCoroutine(movementRoutine);
         }
 
         stackTarget = target;
@@ -270,6 +299,7 @@ public class StackableItem : MonoBehaviour
         transform.SetParent(null, true);
         stackPositionVelocity = Vector3.zero;
         movementRoutine = StartCoroutine(MoveAlongArc(transfer, target, localPosition, true, false));
+        return true;
     }
 
     private IEnumerator MoveAlongArc(
@@ -281,40 +311,45 @@ public class StackableItem : MonoBehaviour
     {
         yield return transfer.Animate(transform, target, localPosition, transform.rotation);
 
-        if (target != null)
+        if (target == null)
         {
-            if (joiningStack)
+            Destroy(gameObject);
+            movementRoutine = null;
+            yield break;
+        }
+
+        if (joiningStack)
+        {
+            transform.SetParent(null, true);
+            transform.position = target.TransformPoint(localPosition);
+            isStacked = true;
+            stackTarget = target;
+            stackLocalPosition = localPosition;
+            stackPositionVelocity = Vector3.zero;
+        }
+        else
+        {
+            transform.SetParent(target, true);
+            transform.localPosition = localPosition;
+            transform.rotation = target.rotation;
+            isStacked = true;
+            stackTarget = target;
+            stackLocalPosition = localPosition;
+            stackPositionVelocity = Vector3.zero;
+            if (enablePickupAfterDelivery)
             {
-                transform.SetParent(null, true);
-                transform.position = target.TransformPoint(localPosition);
-                isStacked = true;
-                stackTarget = target;
-                stackLocalPosition = localPosition;
-                stackPositionVelocity = Vector3.zero;
-            }
-            else
-            {
-                transform.SetParent(target, true);
-                transform.localPosition = localPosition;
-                transform.rotation = target.rotation;
-                isStacked = true;
-                stackTarget = target;
-                stackLocalPosition = localPosition;
-                stackPositionVelocity = Vector3.zero;
-                if (enablePickupAfterDelivery)
+                isCollecting = false;
+                RestorePickupColliders();
+                if (itemRigidbody != null)
                 {
-                    isCollecting = false;
-                    RestorePickupColliders();
-                    if (itemRigidbody != null)
-                    {
-                        itemRigidbody.isKinematic = true;
-                        itemRigidbody.detectCollisions = true;
-                    }
+                    itemRigidbody.isKinematic = true;
+                    itemRigidbody.detectCollisions = true;
                 }
             }
         }
 
         movementRoutine = null;
+        FeedbackEvents.ReportItemArrived(this);
     }
 
     private void RestorePickupColliders()
@@ -345,4 +380,30 @@ public class StackableItem : MonoBehaviour
         transform.rotation = startRotation;
         bounceRoutine = null;
     }
+
+    private IEnumerator SpawnArc(Vector3 startPosition, Vector3 landingPosition, float arcHeight, float duration)
+    {
+        Quaternion startRotation = transform.rotation;
+        float elapsed = 0f;
+        duration = Mathf.Max(0.05f, duration);
+
+        while (elapsed < duration)
+        {
+            elapsed += Time.deltaTime;
+            float progress = Mathf.Clamp01(elapsed / duration);
+            float arc = Mathf.Sin(progress * Mathf.PI) * Mathf.Max(0f, arcHeight);
+            transform.position = Vector3.Lerp(startPosition, landingPosition, progress) + Vector3.up * arc;
+            transform.rotation = startRotation
+                                 * Quaternion.Euler(360f * progress, 540f * progress, 220f * progress);
+            yield return null;
+        }
+
+        transform.position = landingPosition;
+        transform.rotation = startRotation * Quaternion.Euler(360f, 540f, 220f);
+        isCollecting = false;
+        RestorePickupColliders();
+        bounceRoutine = null;
+        PlaySpawnBounce();
+    }
+
 }
